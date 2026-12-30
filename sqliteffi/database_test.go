@@ -46,11 +46,11 @@ func TestDatabaseRejectsNULInPathAndSQL(t *testing.T) {
  lib, err := LoadDefault()
  if err != nil { t.Skipf("native SQLite library unavailable: %v", err) }
  defer lib.Close()
- if _, err := lib.Open("bad\\x00path.db"); err == nil { t.Fatal("Open accepted NUL in path") }
+ if _, err := lib.Open(string([]byte{'b', 'a', 'd', 0, 'p', 'a', 't', 'h'})); err == nil { t.Fatal("Open accepted NUL in path") }
  db, err := lib.Open(":memory:")
  if err != nil { t.Fatal(err) }
  defer db.Close()
- if _, err := db.Exec("SELECT 1\\x00; SELECT 2"); err == nil { t.Fatal("Exec accepted NUL in SQL") }
+ if _, err := db.Exec(string([]byte{'S', 'E', 'L', 'E', 'C', 'T', ' ', '1', 0, ';'})); err == nil { t.Fatal("Exec accepted NUL in SQL") }
 }
 
 func TestDatabaseValidatesParameterCount(t *testing.T) {
