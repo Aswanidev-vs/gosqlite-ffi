@@ -67,7 +67,10 @@ func (c *driverConn) BeginTx(ctx context.Context, opts driver.TxOptions) (driver
 func (c *driverConn) ExecContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Result, error) {
 	if err := ctx.Err(); err != nil { return nil, err }
 	values := make([]any, len(args))
-	for i, a := range args { values[i] = a.Value }
+	for i, a := range args {
+		if a.Name != "" { return nil, fmt.Errorf("sqliteffi: named parameters are not supported") }
+		values[i] = a.Value
+	}
 	result, err := c.db.Exec(query, values...)
 	if err != nil { return nil, err }
 	return driverResult{result: result}, nil
