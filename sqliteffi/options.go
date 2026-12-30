@@ -24,6 +24,8 @@ type OpenOptions struct {
 }
 
 const (
+	sqliteOpenReadWrite int32 = 0x00000002
+	sqliteOpenCreate    int32 = 0x00000004
 	sqliteOpenReadOnly    int32 = 0x00000001
 	sqliteOpenURI         int32 = 0x00000040
 	sqliteOpenFullMutex   int32 = 0x00010000
