@@ -6,6 +6,7 @@ import (
  "math"
  "runtime"
  "sync"
+ "strings"
  "unsafe"
 )
 
@@ -27,6 +28,7 @@ var (
  ErrDatabaseOpen = errors.New("sqliteffi: close databases before closing their shared library")
  ErrDBClosed = errors.New("sqliteffi: database is closed")
  ErrRowsOpen = errors.New("sqliteffi: close active rows before closing the database")
+ ErrStatementsOpen = errors.New("sqliteffi: close prepared statements before closing the database")
 )
 
 type databaseAPI struct {
@@ -62,6 +64,7 @@ type DB struct {
  lib *Library
  handle unsafe.Pointer
  activeRows int
+ activeStatements int
  ownsLibrary bool
  closed bool
 }
@@ -80,6 +83,7 @@ func Open(path string) (*DB, error) {
 func (l *Library) Open(path string) (*DB, error) {
  if l == nil { return nil, ErrClosed }
  if path == "" { return nil, errors.New("sqliteffi: database path must not be empty") }
+ if strings.IndexByte(path, 0) >= 0 { return nil, errors.New("sqliteffi: database path must not contain NUL bytes") }
  l.mu.Lock()
  defer l.mu.Unlock()
  if l.closed || l.handle == 0 { return nil, ErrClosed }
@@ -127,6 +131,8 @@ func (db *DB) SetBusyTimeout(milliseconds int) error {
 
 func (db *DB) prepare(sql string, args []any) (unsafe.Pointer,error) {
  if sql=="" { return nil, errors.New("sqliteffi: SQL must not be empty") }
+ if strings.IndexByte(sql, 0) >= 0 { return nil, errors.New("sqliteffi: SQL must not contain NUL bytes") }
+ if len(sql) > math.MaxInt32 { return nil, errors.New("sqliteffi: SQL exceeds SQLite length limit") }
  csql:=append([]byte(sql),0)
  var stmt unsafe.Pointer
  rc:=db.lib.api.prepareV2(db.handle,&csql[0],-1,&stmt,nil)
@@ -197,6 +203,7 @@ func (db *DB) Close() error {
  db.mu.Lock(); defer db.mu.Unlock()
  if db.closed { return nil }
  if db.activeRows>0 { return ErrRowsOpen }
+ if db.activeStatements>0 { return ErrStatementsOpen }
  rc:=db.lib.api.closeV2(db.handle); if rc!=sqliteOK { return db.error(rc) }
  db.handle=nil; db.closed=true
  db.lib.mu.Lock(); db.lib.openDatabases--; db.lib.mu.Unlock()
