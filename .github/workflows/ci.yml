@@ -25,8 +25,13 @@ jobs:
           go-version: ${{ matrix.go }}
       - name: Resolve modules and checksums
         run: go mod tidy
+      - name: Check formatting
+        shell: bash
+        run: test -z "$(gofmt -l sqliteffi)"
+      - name: Verify module checksums
+        run: go mod verify
       - name: Test
-        run: go test ./...
+        run: go test -shuffle=on -count=2 ./...
       - name: Vet
         run: go vet -unsafeptr=false ./...
 
@@ -44,3 +49,18 @@ jobs:
         run: go test -race ./...
       - name: Resource lifecycle stress
         run: go test ./sqliteffi -run TestResourceLifecycleStress -count=10
+
+  fuzz:
+    name: Fuzz input validation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+      - name: Resolve modules
+        run: go mod download
+      - name: Fuzz open option validation
+        run: go test ./sqliteffi -run '^$' -fuzz '^FuzzOpenOptionsFlags$' -fuzztime=20s
+      - name: Fuzz SQLite error formatting
+        run: go test ./sqliteffi -run '^$' -fuzz '^FuzzSQLiteCodeFormatting$' -fuzztime=20s
