@@ -52,3 +52,18 @@ func TestDatabaseRejectsNULInPathAndSQL(t *testing.T) {
  defer db.Close()
  if _, err := db.Exec("SELECT 1\\x00; SELECT 2"); err == nil { t.Fatal("Exec accepted NUL in SQL") }
 }
+
+func TestDatabaseValidatesParameterCount(t *testing.T) {
+ db, err := Open(":memory:")
+ if err != nil { t.Skipf("native SQLite library unavailable: %v", err) }
+ defer db.Close()
+ for _, tc := range []struct { name string; args []any }{
+  {name: "missing", args: nil},
+  {name: "extra", args: []any{1, 2}},
+ } {
+  t.Run(tc.name, func(t *testing.T) {
+   if _, err := db.Exec("SELECT ?", tc.args...); err == nil { t.Fatal("expected parameter count error") }
+  })
+ }
+ if _, err := db.Exec("SELECT ?, ?", 1, 2); err != nil { t.Fatalf("valid parameters rejected: %v", err) }
+}
