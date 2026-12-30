@@ -83,7 +83,7 @@ func (c *driverConn) QueryContext(ctx context.Context, query string, args []driv
 
 type driverStmt struct { stmt *Stmt }
 func (s *driverStmt) Close() error { return s.stmt.Close() }
-func (s *driverStmt) NumInput() int { return -1 }
+func (s *driverStmt) NumInput() int { return s.stmt.numInput }
 func (s *driverStmt) Exec(args []driver.Value) (driver.Result, error) {
 	values := make([]any, len(args)); for i, a := range args { values[i] = a }
 	r, err := s.stmt.Exec(values...); if err != nil { return nil, err }; return driverResult{result: r}, nil
@@ -91,6 +91,34 @@ func (s *driverStmt) Exec(args []driver.Value) (driver.Result, error) {
 func (s *driverStmt) Query(args []driver.Value) (driver.Rows, error) {
 	values := make([]any, len(args)); for i, a := range args { values[i] = a }
 	r, err := s.stmt.Query(values...); if err != nil { return nil, err }; return &driverRows{rows:r}, nil
+}
+
+// ExecContext implements context-aware prepared statement execution. Native
+// SQLite calls are synchronous, so cancellation is observed before execution.
+func (s *driverStmt) ExecContext(ctx context.Context, args []driver.NamedValue) (driver.Result, error) {
+ if err := ctx.Err(); err != nil { return nil, err }
+ values := make([]any, len(args))
+ for i, arg := range args {
+  if arg.Name != "" { return nil, fmt.Errorf("sqliteffi: named parameters are not supported by prepared statements") }
+  values[i] = arg.Value
+ }
+ result, err := s.stmt.Exec(values...)
+ if err != nil { return nil, err }
+ return driverResult{result: result}, nil
+}
+
+// QueryContext implements context-aware prepared statement queries. Native
+// SQLite calls are synchronous, so cancellation is observed before execution.
+func (s *driverStmt) QueryContext(ctx context.Context, args []driver.NamedValue) (driver.Rows, error) {
+ if err := ctx.Err(); err != nil { return nil, err }
+ values := make([]any, len(args))
+ for i, arg := range args {
+  if arg.Name != "" { return nil, fmt.Errorf("sqliteffi: named parameters are not supported by prepared statements") }
+  values[i] = arg.Value
+ }
+ rows, err := s.stmt.Query(values...)
+ if err != nil { return nil, err }
+ return &driverRows{rows: rows}, nil
 }
 
 type driverResult struct { result Result }
@@ -116,5 +144,7 @@ var _ driver.Validator = (*driverConn)(nil)
 var _ driver.ExecerContext = (*driverConn)(nil)
 var _ driver.QueryerContext = (*driverConn)(nil)
 var _ driver.Stmt = (*driverStmt)(nil)
+var _ driver.StmtExecContext = (*driverStmt)(nil)
+var _ driver.StmtQueryContext = (*driverStmt)(nil)
 var _ driver.Result = driverResult{}
 var _ driver.Rows = (*driverRows)(nil)
