@@ -105,9 +105,13 @@ func TestOpenReadOnlyOption(t *testing.T) {
 
  readonly, err := OpenWithOptions(path, OpenOptions{ReadOnly: true})
  if err != nil { t.Fatal(err) }
- defer readonly.Close()
- if _, err := readonly.Query("SELECT name FROM sqlite_master"); err != nil { t.Fatalf("read-only query failed: %v", err) }
- if _, err := readonly.Exec("INSERT INTO item(value) VALUES (1)"); err == nil { t.Fatal("read-only connection accepted a write") }
+ rows, err := readonly.Query("SELECT name FROM sqlite_master")
+ if err != nil { _ = readonly.Close(); t.Fatalf("read-only query failed: %v", err) }
+ for rows.Next() {}
+ if err := rows.Err(); err != nil { _ = rows.Close(); _ = readonly.Close(); t.Fatal(err) }
+ if err := rows.Close(); err != nil { _ = readonly.Close(); t.Fatal(err) }
+ if _, err := readonly.Exec("INSERT INTO item(value) VALUES (1)"); err == nil { _ = readonly.Close(); t.Fatal("read-only connection accepted a write") }
+ if err := readonly.Close(); err != nil { t.Fatal(err) }
 }
 
 func TestExecReadOnlyStatementReportsNoChanges(t *testing.T) {
