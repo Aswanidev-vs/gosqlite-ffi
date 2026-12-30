@@ -163,3 +163,24 @@ func TestRowsScanScannerAndNumericBounds(t *testing.T) {
  if err := overflow.Scan(&tooSmall); err == nil { t.Fatal("expected int8 overflow error") }
  if err := overflow.Close(); err != nil { t.Fatal(err) }
 }
+
+func TestDatabaseSQLPreparedContextAndParameterCount(t *testing.T) {
+ const driverName = "sqliteffi_prepared_context_test"
+ sql.Register(driverName, Driver{})
+ db, err := sql.Open(driverName, ":memory:")
+ if err != nil { t.Fatal(err) }
+ defer db.Close()
+ db.SetMaxOpenConns(1)
+ if _, err := db.Exec("CREATE TABLE item (a INTEGER, b INTEGER)"); err != nil {
+  t.Skipf("native SQLite library unavailable: %v", err)
+ }
+ stmt, err := db.PrepareContext(context.Background(), "INSERT INTO item(a,b) VALUES (?,?)")
+ if err != nil { t.Fatal(err) }
+ defer stmt.Close()
+ if _, err := stmt.ExecContext(context.Background(), 1); err == nil { t.Fatal("prepared statement accepted too few parameters") }
+ if _, err := stmt.ExecContext(context.Background(), 1, 2); err != nil { t.Fatal(err) }
+
+ ctx, cancel := context.WithCancel(context.Background())
+ cancel()
+ if _, err := stmt.ExecContext(ctx, 3, 4); err == nil { t.Fatal("canceled prepared execution returned nil error") }
+}
