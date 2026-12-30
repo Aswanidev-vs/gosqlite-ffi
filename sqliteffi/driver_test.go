@@ -202,3 +202,28 @@ func TestDatabaseSQLRejectsNamedArgumentsExplicitly(t *testing.T) {
   t.Fatal("named query argument was silently treated as positional")
  }
 }
+
+func TestPreparedStatementArgumentCount(t *testing.T) {
+ db, err := Open(":memory:")
+ if err != nil { t.Skipf("native SQLite library unavailable: %v", err) }
+ defer db.Close()
+ stmt, err := db.Prepare("SELECT ?")
+ if err != nil { t.Fatal(err) }
+ defer stmt.Close()
+ if _, err := stmt.Exec(); err == nil { t.Fatal("prepared statement accepted missing argument") }
+ if _, err := stmt.Exec(1, 2); err == nil { t.Fatal("prepared statement accepted extra argument") }
+ if _, err := stmt.Exec(1); err != nil { t.Fatalf("prepared statement rejected valid argument: %v", err) }
+}
+
+func TestPreparedStatementCanRecoverAfterConstraintError(t *testing.T) {
+ db, err := Open(":memory:")
+ if err != nil { t.Skipf("native SQLite library unavailable: %v", err) }
+ defer db.Close()
+ if _, err := db.Exec("CREATE TABLE unique_value (value TEXT UNIQUE)"); err != nil { t.Fatal(err) }
+ stmt, err := db.Prepare("INSERT INTO unique_value(value) VALUES (?)")
+ if err != nil { t.Fatal(err) }
+ defer stmt.Close()
+ if _, err := stmt.Exec("duplicate"); err != nil { t.Fatal(err) }
+ if _, err := stmt.Exec("duplicate"); err == nil { t.Fatal("expected unique constraint failure") }
+ if _, err := stmt.Exec("different"); err != nil { t.Fatalf("statement did not recover after constraint error: %v", err) }
+}

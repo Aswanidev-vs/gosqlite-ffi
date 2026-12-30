@@ -37,6 +37,7 @@ type databaseAPI struct {
  bindParameterCount func(unsafe.Pointer) int32
  extendedResultCodes func(unsafe.Pointer, int32) int32
  getAutocommit func(unsafe.Pointer) int32
+ stmtReadonly func(unsafe.Pointer) int32
  step func(unsafe.Pointer) int32
  finalize func(unsafe.Pointer) int32
  bindNull func(unsafe.Pointer, int32) int32
@@ -211,8 +212,10 @@ func (db *DB) bind(stmt unsafe.Pointer, index int32, value any) error {
  case float32: rc=a.bindDouble(stmt,index,float64(v))
  case float64: rc=a.bindDouble(stmt,index,v)
  case string:
+  if len(v) > math.MaxInt32 { return errors.New("text parameter exceeds SQLite length limit") }
   b:=append([]byte(v),0); rc=a.bindText(stmt,index,&b[0],int32(len(b)-1),sqliteTransient); runtime.KeepAlive(b)
  case []byte:
+  if len(v) > math.MaxInt32 { return errors.New("blob parameter exceeds SQLite length limit") }
   if v==nil {
    rc=a.bindNull(stmt,index)
   } else if len(v)==0 {
@@ -240,13 +243,16 @@ func (db *DB) Exec(sql string, args ...any) (Result,error) {
  stmt,err:=db.prepare(sql,append([]any{}, args...)); if err!=nil { return Result{},err }
  defer db.lib.api.finalize(stmt)
  for { rc:=db.lib.api.step(stmt); switch rc {
- case sqliteDone: return Result{db.lib.api.lastInsertRowID(db.handle),int64(db.lib.api.changes(db.handle))},nil
+ case sqliteDone:
+  if db.lib.api.stmtReadonly(stmt) != 0 { return Result{}, nil }
+  return Result{db.lib.api.lastInsertRowID(db.handle),int64(db.lib.api.changes(db.handle))},nil
  case sqliteRow: continue
  default: return Result{},db.error(rc)
  } }
 }
 
-// Close closes the connection. Active query rows must be closed first.
+// Close closes the connection. Close active query rows and prepared statements
+// first; Close returns ErrRowsOpen or ErrStatementsOpen while they remain active.
 func (db *DB) Close() error {
  if db==nil { return nil }
  db.mu.Lock(); defer db.mu.Unlock()

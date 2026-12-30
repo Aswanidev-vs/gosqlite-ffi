@@ -49,7 +49,10 @@ func (s *Stmt) Close() error {
 func (s *Stmt) bindArgs(args []any) error {
  if len(args) != s.numInput { return fmt.Errorf("sqliteffi: statement expects %d parameters, got %d", s.numInput, len(args)) }
 	a := s.db.lib.api
-	if rc := a.reset(s.handle); rc != sqliteOK { return s.db.error(rc) }
+	// sqlite3_reset resets the VM even when it reports the previous step error.
+	// Ignore that prior result here so a statement can be reused after a failed
+	// execution; clearBindings and the next step report current failures.
+	_ = a.reset(s.handle)
 	if rc := a.clearBindings(s.handle); rc != sqliteOK { return s.db.error(rc) }
 	for i, arg := range args {
 		if err := s.db.bind(s.handle, int32(i+1), arg); err != nil {
@@ -75,6 +78,7 @@ func (s *Stmt) Exec(args ...any) (Result, error) {
 		case sqliteRow:
 			continue
 		case sqliteDone:
+			if db.lib.api.stmtReadonly(s.handle) != 0 { _ = db.lib.api.reset(s.handle); return Result{}, nil }
 			result := Result{LastInsertID: db.lib.api.lastInsertRowID(db.handle), RowsAffected: int64(db.lib.api.changes(db.handle))}
 			_ = db.lib.api.reset(s.handle)
 			return result, nil

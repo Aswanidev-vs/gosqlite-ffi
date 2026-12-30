@@ -22,6 +22,7 @@ func registerDatabaseAPI(l *Library, lookup func(string) (uintptr, error)) error
 		{"sqlite3_bind_parameter_count", &l.api.bindParameterCount},
 		{"sqlite3_extended_result_codes", &l.api.extendedResultCodes},
 		{"sqlite3_get_autocommit", &l.api.getAutocommit},
+		{"sqlite3_stmt_readonly", &l.api.stmtReadonly},
 		{"sqlite3_step", &l.api.step},
 		{"sqlite3_finalize", &l.api.finalize},
 		{"sqlite3_bind_null", &l.api.bindNull},

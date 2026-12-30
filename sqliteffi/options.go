@@ -9,7 +9,8 @@ type OpenOptions struct {
 	// ReadWrite opens a database with read and write access. This is the default.
 	ReadWrite bool
 	// Create allows SQLite to create the database when it does not exist.
-	// It defaults to true unless ReadOnly is selected.
+	// It defaults to true when both ReadOnly and ReadWrite are false. When
+	// ReadWrite is explicitly true, set Create to allow a missing file.
 	Create bool
 	// URI interprets the database path as a SQLite URI filename.
 	URI bool

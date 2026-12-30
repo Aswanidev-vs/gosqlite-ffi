@@ -108,3 +108,16 @@ func TestOpenReadOnlyOption(t *testing.T) {
  if _, err := readonly.Query("SELECT name FROM sqlite_master"); err != nil { t.Fatalf("read-only query failed: %v", err) }
  if _, err := readonly.Exec("INSERT INTO item(value) VALUES (1)"); err == nil { t.Fatal("read-only connection accepted a write") }
 }
+
+func TestExecReadOnlyStatementReportsNoChanges(t *testing.T) {
+ db, err := Open(":memory:")
+ if err != nil { t.Skipf("native SQLite library unavailable: %v", err) }
+ defer db.Close()
+ if _, err := db.Exec("CREATE TABLE item (value INTEGER)"); err != nil { t.Fatal(err) }
+ if _, err := db.Exec("INSERT INTO item(value) VALUES (?)", 1); err != nil { t.Fatal(err) }
+ result, err := db.Exec("SELECT value FROM item")
+ if err != nil { t.Fatal(err) }
+ if result.RowsAffected != 0 || result.LastInsertID != 0 {
+  t.Fatalf("read-only Exec result = %+v, want zero values", result)
+ }
+}
