@@ -14,6 +14,7 @@ var ErrStatementBusy = errors.New("sqliteffi: statement has active rows")
 type Stmt struct {
 	db *DB
 	handle unsafe.Pointer
+	numInput int
 	active bool
 	closed bool
 }
@@ -26,7 +27,7 @@ func (db *DB) Prepare(sql string) (*Stmt, error) {
 	handle, err := db.prepare(sql, nil)
 	if err != nil { return nil, err }
 	db.activeStatements++
-	return &Stmt{db: db, handle: handle}, nil
+	return &Stmt{db: db, handle: handle, numInput: int(db.lib.api.bindParameterCount(handle))}, nil
 }
 
 // Close finalizes the native statement. Close its Rows before closing it.
