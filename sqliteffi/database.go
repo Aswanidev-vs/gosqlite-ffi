@@ -14,9 +14,7 @@ const (
  sqliteOK int32 = 0
  sqliteRow int32 = 100
  sqliteDone int32 = 101
- sqliteOpenReadWrite int32 = 2
- sqliteOpenCreate int32 = 4
- sqliteInteger int32 = 1
+  sqliteInteger int32 = 1
  sqliteFloat int32 = 2
  sqliteText int32 = 3
  sqliteBlob int32 = 4
@@ -80,18 +78,25 @@ func Open(path string) (*DB, error) {
  return db, nil
 }
 
-// Open opens or creates a database using an already-loaded SQLite library.
+// Open opens or creates a database using the default read-write/create flags.
 func (l *Library) Open(path string) (*DB, error) {
+ return l.OpenWithOptions(path, OpenOptions{})
+}
+
+// OpenWithOptions opens a database using explicit SQLite open flags.
+func (l *Library) OpenWithOptions(path string, options OpenOptions) (*DB, error) {
  if l == nil { return nil, ErrClosed }
  if path == "" { return nil, errors.New("sqliteffi: database path must not be empty") }
  if strings.IndexByte(path, 0) >= 0 { return nil, errors.New("sqliteffi: database path must not contain NUL bytes") }
+ flags, err := options.flags()
+ if err != nil { return nil, err }
  l.mu.Lock()
  defer l.mu.Unlock()
  if l.closed || l.handle == 0 { return nil, ErrClosed }
  if l.api.openV2 == nil { return nil, errors.New("sqliteffi: database APIs were not initialized") }
  cpath := append([]byte(path), 0)
  var handle unsafe.Pointer
- rc := l.api.openV2(&cpath[0], &handle, sqliteOpenReadWrite|sqliteOpenCreate, nil)
+ rc := l.api.openV2(&cpath[0], &handle, flags, nil)
  if rc != sqliteOK {
   msg := fmt.Sprintf("sqliteffi: open database: SQLite error %d", rc)
   if handle != nil { msg = l.dbError(handle, rc); _ = l.api.closeV2(handle) }
