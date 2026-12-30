@@ -1,7 +1,7 @@
 package sqliteffi
 
 import (
- "path/filepath"
+ "path/filepath"\n "sync"
  "testing"
 )
 
@@ -66,4 +66,17 @@ func TestDatabaseValidatesParameterCount(t *testing.T) {
   })
  }
  if _, err := db.Exec("SELECT ?, ?", 1, 2); err != nil { t.Fatalf("valid parameters rejected: %v", err) }
+}
+
+func TestRowsConcurrentNextAndClose(t *testing.T) {
+ db, err := Open(":memory:")
+ if err != nil { t.Skipf("native SQLite library unavailable: %v", err) }
+ defer db.Close()
+ rows, err := db.Query("WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<100) SELECT x FROM n")
+ if err != nil { t.Fatal(err) }
+ var wg sync.WaitGroup
+ wg.Add(2)
+ go func() { defer wg.Done(); for rows.Next() {} }()
+ go func() { defer wg.Done(); _ = rows.Close() }()
+ wg.Wait()
 }
