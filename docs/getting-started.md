@@ -68,6 +68,22 @@ func main() {
 }
 ```
 
+## Open options
+
+Use `OpenWithOptions` to open an existing database read-only or enable SQLite URI and cache options:
+
+```go
+db, err := sqliteffi.OpenWithOptions("app.db", sqliteffi.OpenOptions{
+    ReadOnly: true,
+})
+if err != nil {
+    log.Fatal(err)
+}
+defer db.Close()
+```
+
+The zero-value options retain the default read-write/create behavior. `ReadOnly` cannot be combined with `Create`, and shared and private cache modes cannot be selected together.
+
 ## Prepared statements
 
 Use a prepared statement when executing the same SQL repeatedly:
@@ -89,7 +105,7 @@ if _, err := stmt.Exec("Grace"); err != nil {
 
 Close all rows and prepared statements before closing their database. The library returns `ErrRowsOpen` or `ErrStatementsOpen` rather than closing a connection while these resources remain active.
 
-## Transactions
+## Extended result codes and transaction state\n\nCall `db.EnableExtendedResultCodes(true)` to ask SQLite to return extended result codes. `SQLiteError.Code` remains the primary code for `errors.Is`, while `SQLiteError.ResultCode` preserves the extended code. Use `db.InTransaction()` to inspect whether the connection currently has an active transaction.\n\n## Transactions
 
 ```go
 tx, err := db.Begin()
