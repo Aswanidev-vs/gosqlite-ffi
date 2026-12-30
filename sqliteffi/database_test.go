@@ -1,7 +1,8 @@
 package sqliteffi
 
 import (
- "path/filepath"\n "sync"
+ "path/filepath"
+ "sync"
  "testing"
 )
 
