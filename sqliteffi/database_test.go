@@ -80,3 +80,31 @@ func TestRowsConcurrentNextAndClose(t *testing.T) {
  go func() { defer wg.Done(); _ = rows.Close() }()
  wg.Wait()
 }
+
+func TestOpenOptionsValidation(t *testing.T) {
+ invalid := []OpenOptions{
+  {ReadOnly: true, ReadWrite: true},
+  {ReadOnly: true, Create: true},
+  {SharedCache: true, PrivateCache: true},
+ }
+ for i, options := range invalid {
+  if _, err := options.flags(); err == nil { t.Errorf("case %d: expected invalid options error", i) }
+ }
+ flags, err := (OpenOptions{}).flags()
+ if err != nil { t.Fatal(err) }
+ if flags&sqliteOpenReadWrite == 0 || flags&sqliteOpenCreate == 0 { t.Fatalf("default flags = %#x, want read-write/create", flags) }
+}
+
+func TestOpenReadOnlyOption(t *testing.T) {
+ path := filepath.Join(t.TempDir(), "readonly.db")
+ db, err := Open(path)
+ if err != nil { t.Skipf("native SQLite library unavailable: %v", err) }
+ if _, err := db.Exec("CREATE TABLE item (value INTEGER)"); err != nil { t.Fatal(err) }
+ if err := db.Close(); err != nil { t.Fatal(err) }
+
+ readonly, err := OpenWithOptions(path, OpenOptions{ReadOnly: true})
+ if err != nil { t.Fatal(err) }
+ defer readonly.Close()
+ if _, err := readonly.Query("SELECT name FROM sqlite_master"); err != nil { t.Fatalf("read-only query failed: %v", err) }
+ if _, err := readonly.Exec("INSERT INTO item(value) VALUES (1)"); err == nil { t.Fatal("read-only connection accepted a write") }
+}
