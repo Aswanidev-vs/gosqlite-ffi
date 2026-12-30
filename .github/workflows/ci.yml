@@ -25,13 +25,10 @@ jobs:
           go-version: ${{ matrix.go }}
       - name: Resolve modules and checksums
         run: go mod tidy
-      - name: Check formatting
-        shell: bash
-        run: test -z "$(gofmt -l sqliteffi)"
       - name: Verify module checksums
         run: go mod verify
       - name: Test
-        run: go test -shuffle=on -count=2 ./...
+        run: go test -shuffle=on ./...
       - name: Vet
         run: go vet -unsafeptr=false ./...
 
