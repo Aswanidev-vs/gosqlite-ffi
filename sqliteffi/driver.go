@@ -97,7 +97,10 @@ func (c *driverConn) QueryContext(ctx context.Context, query string, args []driv
  if err := ctx.Err(); err != nil { return nil, err }
  if c.closed || c.db == nil { return nil, ErrDBClosed }
 	values := make([]any, len(args))
-	for i, a := range args { values[i] = a.Value }
+	for i, a := range args {
+		if a.Name != "" { return nil, fmt.Errorf("sqliteffi: named parameters are not supported") }
+		values[i] = a.Value
+	}
 	rows, err := c.db.Query(query, values...)
 	if err != nil { return nil, err }
 	return &driverRows{rows: rows}, nil
