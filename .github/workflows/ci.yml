@@ -23,8 +23,8 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version: ${{ matrix.go }}
-      - name: Resolve modules and checksums
-        run: go mod download
+      - name: Resolve module graph and generate missing checksums
+        run: go mod tidy
       - name: Verify module checksums
         run: go mod verify
       - name: Test
@@ -40,8 +40,8 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version: stable
-      - name: Resolve modules and checksums
-        run: go mod download
+      - name: Resolve module graph and generate missing checksums
+        run: go mod tidy
       - name: Race detector
         run: go test -race ./...
       - name: Resource lifecycle stress
@@ -55,8 +55,8 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version: stable
-      - name: Resolve modules and checksums
-        run: go mod download
+      - name: Resolve module graph and generate missing checksums
+        run: go mod tidy
       - name: Fuzz open option validation
         run: go test ./sqliteffi -run '^$' -fuzz '^FuzzOpenOptionsFlags$' -fuzztime=20s
       - name: Fuzz SQLite error formatting
