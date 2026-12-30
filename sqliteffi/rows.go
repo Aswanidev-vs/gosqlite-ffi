@@ -134,14 +134,28 @@ func (r *Rows) Scan(dest ...any) error {
 	values,err:=r.Values(); if err!=nil { return err }
 	if len(dest)!=len(values) { return fmt.Errorf("sqliteffi: Scan has %d destinations for %d columns",len(dest),len(values)) }
 	for i,v:=range values {
+		// Match database/sql's extension point so callers can use sql.Null* and
+		// their own nullable or domain-specific destination types.
+		if scanner, ok := dest[i].(interface{ Scan(any) error }); ok {
+			if err := scanner.Scan(v); err != nil { return fmt.Errorf("sqliteffi: Scan destination %d: %w", i, err) }
+			continue
+		}
 		switch d:=dest[i].(type) {
 		case *any: *d=v
 		case *int64:
 			n,ok:=v.(int64); if !ok { return fmt.Errorf("sqliteffi: column %d has type %T, want int64",i,v) }; *d=n
 		case *int:
-			n,ok:=v.(int64); if !ok { return fmt.Errorf("sqliteffi: column %d has type %T, want int",i,v) }; *d=int(n)
+			n,ok:=v.(int64); if !ok { return fmt.Errorf("sqliteffi: column %d has type %T, want int",i,v) }; if int64(int(n)) != n { return fmt.Errorf("sqliteffi: column %d overflows int", i) }; *d=int(n)
+		case *int32:
+			n,ok:=v.(int64); if !ok { return fmt.Errorf("sqliteffi: column %d has type %T, want int32",i,v) }; if n < -2147483648 || n > 2147483647 { return fmt.Errorf("sqliteffi: column %d overflows int32", i) }; *d=int32(n)
+		case *int16:
+			n,ok:=v.(int64); if !ok { return fmt.Errorf("sqliteffi: column %d has type %T, want int16",i,v) }; if n < -32768 || n > 32767 { return fmt.Errorf("sqliteffi: column %d overflows int16", i) }; *d=int16(n)
+		case *int8:
+			n,ok:=v.(int64); if !ok { return fmt.Errorf("sqliteffi: column %d has type %T, want int8",i,v) }; if n < -128 || n > 127 { return fmt.Errorf("sqliteffi: column %d overflows int8", i) }; *d=int8(n)
 		case *float64:
 			switch n:=v.(type) { case float64:*d=n; case int64:*d=float64(n); default:return fmt.Errorf("sqliteffi: column %d has type %T, want number",i,v) }
+		case *float32:
+			switch n:=v.(type) { case float64:*d=float32(n); case int64:*d=float32(n); default:return fmt.Errorf("sqliteffi: column %d has type %T, want number",i,v) }
 		case *string:
 			s,ok:=v.(string); if !ok { return fmt.Errorf("sqliteffi: column %d has type %T, want string",i,v) }; *d=s
 		case *[]byte:
