@@ -36,6 +36,7 @@ type databaseAPI struct {
  closeV2 func(unsafe.Pointer) int32
  errmsg func(unsafe.Pointer) uintptr
  prepareV2 func(unsafe.Pointer, *byte, int32, *unsafe.Pointer, *uintptr) int32
+ bindParameterCount func(unsafe.Pointer) int32
  step func(unsafe.Pointer) int32
  finalize func(unsafe.Pointer) int32
  bindNull func(unsafe.Pointer, int32) int32
@@ -138,6 +139,11 @@ func (db *DB) prepare(sql string, args []any) (unsafe.Pointer,error) {
  rc:=db.lib.api.prepareV2(db.handle,&csql[0],-1,&stmt,nil)
  if rc!=sqliteOK { return nil,db.error(rc) }
  if stmt==nil { return nil,errors.New("sqliteffi: SQL did not contain a statement") }
+ parameterCount := int(db.lib.api.bindParameterCount(stmt))
+ if len(args) != parameterCount {
+  _ = db.lib.api.finalize(stmt)
+  return nil, fmt.Errorf("sqliteffi: SQL expects %d parameters, got %d", parameterCount, len(args))
+ }
  for i,arg:=range args {
   if err:=db.bind(stmt,int32(i+1),arg); err!=nil { _=db.lib.api.finalize(stmt); return nil,fmt.Errorf("sqliteffi: bind parameter %d: %w",i+1,err) }
  }
