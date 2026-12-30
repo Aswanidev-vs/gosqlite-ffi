@@ -1,6 +1,7 @@
 // Package sqliteffi provides a small experimental CGO-free binding to the
-// SQLite C library. The initial API exposes version diagnostics; database
-// operations are not yet implemented.
+// SQLite C library. It provides database connections, parameterized execution,
+// prepared statements, row iteration, transactions, and an experimental
+// database/sql driver through a native SQLite shared library.
 package sqliteffi
 
 import (
