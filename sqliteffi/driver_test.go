@@ -184,3 +184,21 @@ func TestDatabaseSQLPreparedContextAndParameterCount(t *testing.T) {
  cancel()
  if _, err := stmt.ExecContext(ctx, 3, 4); err == nil { t.Fatal("canceled prepared execution returned nil error") }
 }
+
+func TestDatabaseSQLRejectsNamedArgumentsExplicitly(t *testing.T) {
+ const driverName = "sqliteffi_named_args_test"
+ sql.Register(driverName, Driver{})
+ db, err := sql.Open(driverName, ":memory:")
+ if err != nil { t.Fatal(err) }
+ defer db.Close()
+ db.SetMaxOpenConns(1)
+ if _, err := db.Exec("CREATE TABLE item (value INTEGER)"); err != nil {
+  t.Skipf("native SQLite library unavailable: %v", err)
+ }
+ if _, err := db.Exec("INSERT INTO item(value) VALUES (:value)", sql.Named("value", 1)); err == nil {
+  t.Fatal("named argument was silently treated as positional")
+ }
+ if _, err := db.Query("SELECT :value", sql.Named("value", 1)); err == nil {
+  t.Fatal("named query argument was silently treated as positional")
+ }
+}
