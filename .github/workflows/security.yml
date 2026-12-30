@@ -20,8 +20,8 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version: stable
-      - name: Resolve modules and checksums
-        run: go mod download
+      - name: Resolve module graph and generate missing checksums
+        run: go mod tidy
       - name: Install govulncheck
         run: go install golang.org/x/vuln/cmd/govulncheck@latest
       - name: Check Go vulnerabilities
