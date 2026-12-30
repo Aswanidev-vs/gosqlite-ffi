@@ -25,7 +25,7 @@ func (db *DB) Query(sql string, args ...any) (*Rows,error) {
 	db.mu.Lock()
 	defer db.mu.Unlock()
 	if err:=db.checkOpen(); err!=nil { return nil,err }
-	stmt,err:=db.prepare(sql,args); if err!=nil { return nil,err }
+	stmt,err:=db.prepare(sql,append([]any{}, args...)); if err!=nil { return nil,err }
 	rows:=&Rows{db:db,stmt:stmt}
 	count:=db.lib.api.columnCount(stmt)
 	rows.columns=make([]string,int(count))
