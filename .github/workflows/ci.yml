@@ -55,8 +55,8 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version: stable
-      - name: Resolve modules
-        run: go mod download
+      - name: Resolve modules and checksums
+        run: go mod tidy
       - name: Fuzz open option validation
         run: go test ./sqliteffi -run '^$' -fuzz '^FuzzOpenOptionsFlags$' -fuzztime=20s
       - name: Fuzz SQLite error formatting
