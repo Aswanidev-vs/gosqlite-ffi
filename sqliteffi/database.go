@@ -35,6 +35,7 @@ type databaseAPI struct {
  errmsg func(unsafe.Pointer) uintptr
  prepareV2 func(unsafe.Pointer, *byte, int32, *unsafe.Pointer, *uintptr) int32
  bindParameterCount func(unsafe.Pointer) int32
+ extendedResultCodes func(unsafe.Pointer, int32) int32
  step func(unsafe.Pointer) int32
  finalize func(unsafe.Pointer) int32
  bindNull func(unsafe.Pointer, int32) int32
@@ -135,6 +136,20 @@ func (l *Library) dbError(handle unsafe.Pointer, rc int32) string {
  msg := "unknown SQLite error"
  if l.api.errmsg != nil { if p:=l.api.errmsg(handle); p!=0 { msg=cString(p) } }
  return fmt.Sprintf("sqliteffi: SQLite error %d: %s",rc,msg)
+}
+
+// EnableExtendedResultCodes enables or disables SQLite extended result codes
+// for this connection. When enabled, SQLiteError.ResultCode preserves the
+// extended code while SQLiteError.Code remains the primary code.
+func (db *DB) EnableExtendedResultCodes(enabled bool) error {
+ db.mu.Lock()
+ defer db.mu.Unlock()
+ if err := db.checkOpen(); err != nil { return err }
+ value := int32(0)
+ if enabled { value = 1 }
+ rc := db.lib.api.extendedResultCodes(db.handle, value)
+ if rc != sqliteOK { return db.error(rc) }
+ return nil
 }
 
 // SetBusyTimeout configures SQLite's busy timeout in milliseconds.
