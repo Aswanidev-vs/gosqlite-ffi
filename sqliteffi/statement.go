@@ -25,6 +25,7 @@ func (db *DB) Prepare(sql string) (*Stmt, error) {
 	if err := db.checkOpen(); err != nil { return nil, err }
 	handle, err := db.prepare(sql, nil)
 	if err != nil { return nil, err }
+	db.activeStatements++
 	return &Stmt{db: db, handle: handle}, nil
 }
 
@@ -39,6 +40,7 @@ func (s *Stmt) Close() error {
 	rc := s.db.lib.api.finalize(s.handle)
 	s.handle = nil
 	s.closed = true
+	s.db.activeStatements--
 	if rc != sqliteOK { return s.db.error(rc) }
 	return nil
 }
