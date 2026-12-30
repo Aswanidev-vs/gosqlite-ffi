@@ -39,9 +39,10 @@ func (r *Rows) Columns() []string { return append([]string(nil),r.columns...) }
 
 // Next advances to the next row. It returns false at completion or on error.
 func (r *Rows) Next() bool {
-	if r==nil || r.closed || r.done { return false }
+	if r==nil || r.db==nil { return false }
 	r.db.mu.Lock()
 	defer r.db.mu.Unlock()
+	if r.closed || r.done { return false }
 	if err:=r.db.checkOpen(); err!=nil { r.err=err; r.done=true; return false }
 	rc:=r.db.lib.api.step(r.stmt)
 	switch rc {
@@ -54,9 +55,10 @@ func (r *Rows) Next() bool {
 // Values returns a copy of the current row. Integers are int64, floats float64,
 // text strings, blobs []byte, and SQL NULL values nil.
 func (r *Rows) Values() ([]any,error) {
-	if r==nil || r.closed { return nil,ErrDBClosed }
+	if r==nil || r.db==nil { return nil,ErrDBClosed }
 	r.db.mu.Lock()
 	defer r.db.mu.Unlock()
+	if r.closed { return nil,ErrDBClosed }
 	if err:=r.db.checkOpen(); err!=nil { return nil,err }
 	if !r.current { return nil,errors.New("sqliteffi: Next must return true before Values") }
 	a:=r.db.lib.api
@@ -82,9 +84,10 @@ func (r *Rows) Values() ([]any,error) {
 // driverValues copies the current row directly into database/sql driver values.
 // It avoids the intermediate []any allocated by Values and a second BLOB copy.
 func (r *Rows) driverValues(dest []driver.Value) error {
-	if r==nil || r.closed { return ErrDBClosed }
+	if r==nil || r.db==nil { return ErrDBClosed }
 	r.db.mu.Lock()
 	defer r.db.mu.Unlock()
+	if r.closed { return ErrDBClosed }
 	if err:=r.db.checkOpen(); err!=nil { return err }
 	if !r.current { return errors.New("sqliteffi: Next must return true before driver row values") }
 	if len(dest)!=len(r.columns) {
@@ -152,11 +155,16 @@ func (r *Rows) Scan(dest ...any) error {
 }
 
 // Err reports a query iteration error.
-func (r *Rows) Err() error { if r==nil { return nil }; return r.err }
+func (r *Rows) Err() error {
+ if r == nil || r.db == nil { return nil }
+ r.db.mu.Lock()
+ defer r.db.mu.Unlock()
+ return r.err
+}
 
 // Close finalizes the statement and releases the database connection.
 func (r *Rows) Close() error {
-	if r==nil || r.closed { return nil }
+	if r==nil || r.db==nil { return nil }
 	r.db.mu.Lock()
 	defer r.db.mu.Unlock()
 	if r.closed { return nil }
