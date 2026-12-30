@@ -47,6 +47,7 @@ func (s *Stmt) Close() error {
 }
 
 func (s *Stmt) bindArgs(args []any) error {
+ if len(args) != s.numInput { return fmt.Errorf("sqliteffi: statement expects %d parameters, got %d", s.numInput, len(args)) }
 	a := s.db.lib.api
 	if rc := a.reset(s.handle); rc != sqliteOK { return s.db.error(rc) }
 	if rc := a.clearBindings(s.handle); rc != sqliteOK { return s.db.error(rc) }
