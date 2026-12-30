@@ -139,3 +139,27 @@ func TestInTransactionState(t *testing.T) {
  if err != nil { t.Fatal(err) }
  if active { t.Fatal("transaction remained active after rollback") }
 }
+
+func TestRowsScanScannerAndNumericBounds(t *testing.T) {
+ db, err := Open(":memory:")
+ if err != nil { t.Skipf("native SQLite library unavailable: %v", err) }
+ defer db.Close()
+
+ rows, err := db.Query("SELECT NULL, 12, 1.5")
+ if err != nil { t.Fatal(err) }
+ if !rows.Next() { t.Fatalf("expected row: %v", rows.Err()) }
+ var nullable sql.NullString
+ var small int8
+ var decimal float32
+ if err := rows.Scan(&nullable, &small, &decimal); err != nil { t.Fatal(err) }
+ if nullable.Valid { t.Fatalf("NULL scanned as valid string: %+v", nullable) }
+ if small != 12 || decimal != 1.5 { t.Fatalf("got int8=%d float32=%v", small, decimal) }
+ if err := rows.Close(); err != nil { t.Fatal(err) }
+
+ overflow, err := db.Query("SELECT 128")
+ if err != nil { t.Fatal(err) }
+ if !overflow.Next() { t.Fatalf("expected overflow row: %v", overflow.Err()) }
+ var tooSmall int8
+ if err := overflow.Scan(&tooSmall); err == nil { t.Fatal("expected int8 overflow error") }
+ if err := overflow.Close(); err != nil { t.Fatal(err) }
+}
