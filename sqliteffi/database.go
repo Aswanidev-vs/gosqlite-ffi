@@ -181,12 +181,14 @@ func (db *DB) prepare(sql string, args []any) (unsafe.Pointer,error) {
  if rc!=sqliteOK { return nil,db.error(rc) }
  if stmt==nil { return nil,errors.New("sqliteffi: SQL did not contain a statement") }
  parameterCount := int(db.lib.api.bindParameterCount(stmt))
- if len(args) != parameterCount {
+ if args != nil && len(args) != parameterCount {
   _ = db.lib.api.finalize(stmt)
   return nil, fmt.Errorf("sqliteffi: SQL expects %d parameters, got %d", parameterCount, len(args))
  }
- for i,arg:=range args {
-  if err:=db.bind(stmt,int32(i+1),arg); err!=nil { _=db.lib.api.finalize(stmt); return nil,fmt.Errorf("sqliteffi: bind parameter %d: %w",i+1,err) }
+ if args != nil {
+  for i,arg:=range args {
+   if err:=db.bind(stmt,int32(i+1),arg); err!=nil { _=db.lib.api.finalize(stmt); return nil,fmt.Errorf("sqliteffi: bind parameter %d: %w",i+1,err) }
+  }
  }
  return stmt,nil
 }
@@ -235,7 +237,7 @@ type Result struct { LastInsertID int64; RowsAffected int64 }
 func (db *DB) Exec(sql string, args ...any) (Result,error) {
  db.mu.Lock(); defer db.mu.Unlock()
  if err:=db.checkOpen(); err!=nil { return Result{},err }
- stmt,err:=db.prepare(sql,args); if err!=nil { return Result{},err }
+ stmt,err:=db.prepare(sql,append([]any{}, args...)); if err!=nil { return Result{},err }
  defer db.lib.api.finalize(stmt)
  for { rc:=db.lib.api.step(stmt); switch rc {
  case sqliteDone: return Result{db.lib.api.lastInsertRowID(db.handle),int64(db.lib.api.changes(db.handle))},nil
