@@ -121,3 +121,21 @@ func TestDatabaseSQLPingContext(t *testing.T) {
 		t.Fatal("PingContext(canceled context) returned nil, want context error")
 	}
 }
+
+func TestInTransactionState(t *testing.T) {
+ db, err := Open(":memory:")
+ if err != nil { t.Skipf("native SQLite library unavailable: %v", err) }
+ defer db.Close()
+ active, err := db.InTransaction()
+ if err != nil { t.Fatal(err) }
+ if active { t.Fatal("new connection unexpectedly has an active transaction") }
+ tx, err := db.Begin()
+ if err != nil { t.Fatal(err) }
+ active, err = db.InTransaction()
+ if err != nil { t.Fatal(err) }
+ if !active { t.Fatal("transaction was not reported as active") }
+ if err := tx.Rollback(); err != nil { t.Fatal(err) }
+ active, err = db.InTransaction()
+ if err != nil { t.Fatal(err) }
+ if active { t.Fatal("transaction remained active after rollback") }
+}
