@@ -83,6 +83,17 @@ func (l *Library) Open(path string) (*DB, error) {
  return l.OpenWithOptions(path, OpenOptions{})
 }
 
+// OpenWithOptions loads the default SQLite library and opens a database with
+// explicit flags. The returned DB owns the loaded library.
+func OpenWithOptions(path string, options OpenOptions) (*DB, error) {
+ lib, err := LoadDefault()
+ if err != nil { return nil, err }
+ db, err := lib.OpenWithOptions(path, options)
+ if err != nil { _ = lib.Close(); return nil, err }
+ db.ownsLibrary = true
+ return db, nil
+}
+
 // OpenWithOptions opens a database using explicit SQLite open flags.
 func (l *Library) OpenWithOptions(path string, options OpenOptions) (*DB, error) {
  if l == nil { return nil, ErrClosed }
