@@ -31,3 +31,24 @@ func TestDatabaseRejectsCloseWithActiveRows(t *testing.T) {
  if err:=rows.Close(); err!=nil { t.Fatal(err) }
  if err:=db.Close(); err!=nil { t.Fatal(err) }
 }
+
+func TestDatabaseRejectsCloseWithPreparedStatements(t *testing.T) {
+ db, err := Open(":memory:")
+ if err != nil { t.Skipf("native SQLite library unavailable: %v", err) }
+ stmt, err := db.Prepare("SELECT 1")
+ if err != nil { t.Fatal(err) }
+ if err := db.Close(); err != ErrStatementsOpen { t.Fatalf("Close error = %v, want ErrStatementsOpen", err) }
+ if err := stmt.Close(); err != nil { t.Fatal(err) }
+ if err := db.Close(); err != nil { t.Fatal(err) }
+}
+
+func TestDatabaseRejectsNULInPathAndSQL(t *testing.T) {
+ lib, err := LoadDefault()
+ if err != nil { t.Skipf("native SQLite library unavailable: %v", err) }
+ defer lib.Close()
+ if _, err := lib.Open("bad\\x00path.db"); err == nil { t.Fatal("Open accepted NUL in path") }
+ db, err := lib.Open(":memory:")
+ if err != nil { t.Fatal(err) }
+ defer db.Close()
+ if _, err := db.Exec("SELECT 1\\x00; SELECT 2"); err == nil { t.Fatal("Exec accepted NUL in SQL") }
+}
