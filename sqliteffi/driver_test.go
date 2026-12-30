@@ -121,3 +121,109 @@ func TestDatabaseSQLPingContext(t *testing.T) {
 		t.Fatal("PingContext(canceled context) returned nil, want context error")
 	}
 }
+
+func TestInTransactionState(t *testing.T) {
+ db, err := Open(":memory:")
+ if err != nil { t.Skipf("native SQLite library unavailable: %v", err) }
+ defer db.Close()
+ active, err := db.InTransaction()
+ if err != nil { t.Fatal(err) }
+ if active { t.Fatal("new connection unexpectedly has an active transaction") }
+ tx, err := db.Begin()
+ if err != nil { t.Fatal(err) }
+ active, err = db.InTransaction()
+ if err != nil { t.Fatal(err) }
+ if !active { t.Fatal("transaction was not reported as active") }
+ if err := tx.Rollback(); err != nil { t.Fatal(err) }
+ active, err = db.InTransaction()
+ if err != nil { t.Fatal(err) }
+ if active { t.Fatal("transaction remained active after rollback") }
+}
+
+func TestRowsScanScannerAndNumericBounds(t *testing.T) {
+ db, err := Open(":memory:")
+ if err != nil { t.Skipf("native SQLite library unavailable: %v", err) }
+ defer db.Close()
+
+ rows, err := db.Query("SELECT NULL, 12, 1.5")
+ if err != nil { t.Fatal(err) }
+ if !rows.Next() { t.Fatalf("expected row: %v", rows.Err()) }
+ var nullable sql.NullString
+ var small int8
+ var decimal float32
+ if err := rows.Scan(&nullable, &small, &decimal); err != nil { t.Fatal(err) }
+ if nullable.Valid { t.Fatalf("NULL scanned as valid string: %+v", nullable) }
+ if small != 12 || decimal != 1.5 { t.Fatalf("got int8=%d float32=%v", small, decimal) }
+ if err := rows.Close(); err != nil { t.Fatal(err) }
+
+ overflow, err := db.Query("SELECT 128")
+ if err != nil { t.Fatal(err) }
+ if !overflow.Next() { t.Fatalf("expected overflow row: %v", overflow.Err()) }
+ var tooSmall int8
+ if err := overflow.Scan(&tooSmall); err == nil { t.Fatal("expected int8 overflow error") }
+ if err := overflow.Close(); err != nil { t.Fatal(err) }
+}
+
+func TestDatabaseSQLPreparedContextAndParameterCount(t *testing.T) {
+ const driverName = "sqliteffi_prepared_context_test"
+ sql.Register(driverName, Driver{})
+ db, err := sql.Open(driverName, ":memory:")
+ if err != nil { t.Fatal(err) }
+ defer db.Close()
+ db.SetMaxOpenConns(1)
+ if _, err := db.Exec("CREATE TABLE item (a INTEGER, b INTEGER)"); err != nil {
+  t.Skipf("native SQLite library unavailable: %v", err)
+ }
+ stmt, err := db.PrepareContext(context.Background(), "INSERT INTO item(a,b) VALUES (?,?)")
+ if err != nil { t.Fatal(err) }
+ defer stmt.Close()
+ if _, err := stmt.ExecContext(context.Background(), 1); err == nil { t.Fatal("prepared statement accepted too few parameters") }
+ if _, err := stmt.ExecContext(context.Background(), 1, 2); err != nil { t.Fatal(err) }
+
+ ctx, cancel := context.WithCancel(context.Background())
+ cancel()
+ if _, err := stmt.ExecContext(ctx, 3, 4); err == nil { t.Fatal("canceled prepared execution returned nil error") }
+}
+
+func TestDatabaseSQLRejectsNamedArgumentsExplicitly(t *testing.T) {
+ const driverName = "sqliteffi_named_args_test"
+ sql.Register(driverName, Driver{})
+ db, err := sql.Open(driverName, ":memory:")
+ if err != nil { t.Fatal(err) }
+ defer db.Close()
+ db.SetMaxOpenConns(1)
+ if _, err := db.Exec("CREATE TABLE item (value INTEGER)"); err != nil {
+  t.Skipf("native SQLite library unavailable: %v", err)
+ }
+ if _, err := db.Exec("INSERT INTO item(value) VALUES (:value)", sql.Named("value", 1)); err == nil {
+  t.Fatal("named argument was silently treated as positional")
+ }
+ if _, err := db.Query("SELECT :value", sql.Named("value", 1)); err == nil {
+  t.Fatal("named query argument was silently treated as positional")
+ }
+}
+
+func TestPreparedStatementArgumentCount(t *testing.T) {
+ db, err := Open(":memory:")
+ if err != nil { t.Skipf("native SQLite library unavailable: %v", err) }
+ defer db.Close()
+ stmt, err := db.Prepare("SELECT ?")
+ if err != nil { t.Fatal(err) }
+ defer stmt.Close()
+ if _, err := stmt.Exec(); err == nil { t.Fatal("prepared statement accepted missing argument") }
+ if _, err := stmt.Exec(1, 2); err == nil { t.Fatal("prepared statement accepted extra argument") }
+ if _, err := stmt.Exec(1); err != nil { t.Fatalf("prepared statement rejected valid argument: %v", err) }
+}
+
+func TestPreparedStatementCanRecoverAfterConstraintError(t *testing.T) {
+ db, err := Open(":memory:")
+ if err != nil { t.Skipf("native SQLite library unavailable: %v", err) }
+ defer db.Close()
+ if _, err := db.Exec("CREATE TABLE unique_value (value TEXT UNIQUE)"); err != nil { t.Fatal(err) }
+ stmt, err := db.Prepare("INSERT INTO unique_value(value) VALUES (?)")
+ if err != nil { t.Fatal(err) }
+ defer stmt.Close()
+ if _, err := stmt.Exec("duplicate"); err != nil { t.Fatal(err) }
+ if _, err := stmt.Exec("duplicate"); err == nil { t.Fatal("expected unique constraint failure") }
+ if _, err := stmt.Exec("different"); err != nil { t.Fatalf("statement did not recover after constraint error: %v", err) }
+}

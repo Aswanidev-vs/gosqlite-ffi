@@ -14,6 +14,7 @@ var ErrStatementBusy = errors.New("sqliteffi: statement has active rows")
 type Stmt struct {
 	db *DB
 	handle unsafe.Pointer
+	numInput int
 	active bool
 	closed bool
 }
@@ -25,7 +26,8 @@ func (db *DB) Prepare(sql string) (*Stmt, error) {
 	if err := db.checkOpen(); err != nil { return nil, err }
 	handle, err := db.prepare(sql, nil)
 	if err != nil { return nil, err }
-	return &Stmt{db: db, handle: handle}, nil
+	db.activeStatements++
+	return &Stmt{db: db, handle: handle, numInput: int(db.lib.api.bindParameterCount(handle))}, nil
 }
 
 // Close finalizes the native statement. Close its Rows before closing it.
@@ -39,13 +41,18 @@ func (s *Stmt) Close() error {
 	rc := s.db.lib.api.finalize(s.handle)
 	s.handle = nil
 	s.closed = true
+	s.db.activeStatements--
 	if rc != sqliteOK { return s.db.error(rc) }
 	return nil
 }
 
 func (s *Stmt) bindArgs(args []any) error {
+ if len(args) != s.numInput { return fmt.Errorf("sqliteffi: statement expects %d parameters, got %d", s.numInput, len(args)) }
 	a := s.db.lib.api
-	if rc := a.reset(s.handle); rc != sqliteOK { return s.db.error(rc) }
+	// sqlite3_reset resets the VM even when it reports the previous step error.
+	// Ignore that prior result here so a statement can be reused after a failed
+	// execution; clearBindings and the next step report current failures.
+	_ = a.reset(s.handle)
 	if rc := a.clearBindings(s.handle); rc != sqliteOK { return s.db.error(rc) }
 	for i, arg := range args {
 		if err := s.db.bind(s.handle, int32(i+1), arg); err != nil {
@@ -71,6 +78,7 @@ func (s *Stmt) Exec(args ...any) (Result, error) {
 		case sqliteRow:
 			continue
 		case sqliteDone:
+			if db.lib.api.stmtReadonly(s.handle) != 0 { _ = db.lib.api.reset(s.handle); return Result{}, nil }
 			result := Result{LastInsertID: db.lib.api.lastInsertRowID(db.handle), RowsAffected: int64(db.lib.api.changes(db.handle))}
 			_ = db.lib.api.reset(s.handle)
 			return result, nil

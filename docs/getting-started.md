@@ -1,125 +1,151 @@
 # Getting Started
 
-## 1. Install a SQLite runtime
+GoFFI SQLite is an experimental CGO-free Go binding to the native SQLite shared library. It uses `purego` to resolve and call SQLite's C API at runtime. It does not bundle SQLite itself.
 
-GoFFI SQLite calls an existing native SQLite shared library. It currently does not ship SQLite binaries.
+## Requirements
 
-- **Linux:** install your distribution's SQLite runtime package. Common names include `libsqlite3-0` on Debian/Ubuntu and `sqlite-libs` on Alpine.
-- **macOS:** SQLite is commonly available as `/usr/lib/libsqlite3.dylib`; runtime behavior can vary by OS release.
-- **Windows:** place a trusted `sqlite3.dll` in a location covered by the Windows loader rules or pass its absolute path to `Load`.
+- Go 1.25 or newer.
+- A compatible SQLite shared library available to the operating-system loader.
+- A supported OS/architecture combination verified by your own tests.
 
-Prefer a controlled, known library path in production.
+Install the SQLite runtime using your operating system's package manager. For deterministic deployments, use `sqliteffi.Load` with a trusted absolute library path rather than relying on loader search paths.
 
-## 2. Add the package
+## Install
 
 ```sh
 go get github.com/Aswanidev-vs/gosqlite-ffi
 ```
 
-## 3. Open a database and run SQL
-
-The library can open or create a database file and execute SQL with positional parameters:
+## Open a database
 
 ```go
-db, err := sqliteffi.Open("app.db")
-if err != nil { log.Fatal(err) }
-defer db.Close()
+package main
 
-if _, err := db.Exec("CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY, name TEXT NOT NULL)"); err != nil {
+import (
+    "fmt"
+    "log"
+
+    "github.com/Aswanidev-vs/gosqlite-ffi/sqliteffi"
+)
+
+func main() {
+    db, err := sqliteffi.Open("app.db")
+    if err != nil {
+        log.Fatal(err)
+    }
+    defer db.Close()
+
+    if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS users (
+        id INTEGER PRIMARY KEY,
+        name TEXT NOT NULL
+    )`); err != nil {
+        log.Fatal(err)
+    }
+
+    result, err := db.Exec("INSERT INTO users(name) VALUES (?)", "Ada")
+    if err != nil {
+        log.Fatal(err)
+    }
+    fmt.Println("inserted ID:", result.LastInsertID)
+
+    rows, err := db.Query("SELECT id, name FROM users WHERE id = ?", result.LastInsertID)
+    if err != nil {
+        log.Fatal(err)
+    }
+    defer rows.Close()
+
+    for rows.Next() {
+        var id int64
+        var name string
+        if err := rows.Scan(&id, &name); err != nil {
+            log.Fatal(err)
+        }
+        fmt.Println(id, name)
+    }
+    if err := rows.Err(); err != nil {
+        log.Fatal(err)
+    }
+}
+```
+
+## Open options
+
+Use `OpenWithOptions` to open an existing database read-only or enable SQLite URI and cache options:
+
+```go
+db, err := sqliteffi.OpenWithOptions("app.db", sqliteffi.OpenOptions{
+    ReadOnly: true,
+})
+if err != nil {
     log.Fatal(err)
 }
-result, err := db.Exec("INSERT INTO users(name) VALUES (?)", "Ada")
-if err != nil { log.Fatal(err) }
-
-rows, err := db.Query("SELECT id, name FROM users WHERE id = ?", result.LastInsertID)
-if err != nil { log.Fatal(err) }
-defer rows.Close()
-for rows.Next() {
-    var id int64
-    var name string
-    if err := rows.Scan(&id, &name); err != nil { log.Fatal(err) }
-    fmt.Println(id, name)
-}
-if err := rows.Err(); err != nil { log.Fatal(err) }
+defer db.Close()
 ```
 
-See [the runnable example](../examples/basic) and run benchmarks with `go test ./sqliteffi -run '^
+The zero-value options retain the default read-write/create behavior. `ReadOnly` cannot be combined with `Create`, and shared and private cache modes cannot be selected together.
+
+## Prepared statements
+
+Use a prepared statement when executing the same SQL repeatedly:
 
 ```go
-package main
+stmt, err := db.Prepare("INSERT INTO users(name) VALUES (?)")
+if err != nil {
+    log.Fatal(err)
+}
+defer stmt.Close()
 
-import (
-    "fmt"
-    "log"
-
-    "github.com/Aswanidev-vs/gosqlite-ffi/sqliteffi"
-)
-
-func main() {
-    lib, err := sqliteffi.LoadDefault()
-    if err != nil {
-        log.Fatal(err)
-    }
-    defer lib.Close()
-
-    version, err := lib.Version()
-    if err != nil {
-        log.Fatal(err)
-    }
-    versionNumber, err := lib.VersionNumber()
-    if err != nil {
-        log.Fatal(err)
-    }
-
-    fmt.Printf("SQLite %s (numeric version %d)\n", version, versionNumber)
+if _, err := stmt.Exec("Ada"); err != nil {
+    log.Fatal(err)
+}
+if _, err := stmt.Exec("Grace"); err != nil {
+    log.Fatal(err)
 }
 ```
 
-`VersionNumber` uses SQLite's documented numeric encoding (`major*1000000 + minor*1000 + patch`), allowing numeric comparisons without parsing the version string.
+Close all rows and prepared statements before closing their database. The library returns `ErrRowsOpen` or `ErrStatementsOpen` rather than closing a connection while these resources remain active.
 
-For a deterministic deployment, call `sqliteffi.Load` with a trusted absolute path.
-
-## What is not implemented yet?
-
-This milestone only loads the library and calls SQLite's version diagnostic functions. It does not open databases, run SQL, bind parameters, or support `database/sql`. Those features need to be implemented and tested before this library is suitable for application data.
- -bench . -benchmem`.
-
-## 4. Read SQLite version information
+## Extended result codes and transaction state\n\nCall `db.EnableExtendedResultCodes(true)` to ask SQLite to return extended result codes. `SQLiteError.Code` remains the primary code for `errors.Is`, while `SQLiteError.ResultCode` preserves the extended code. Use `db.InTransaction()` to inspect whether the connection currently has an active transaction.\n\n## Transactions
 
 ```go
-package main
-
-import (
-    "fmt"
-    "log"
-
-    "github.com/Aswanidev-vs/gosqlite-ffi/sqliteffi"
-)
-
-func main() {
-    lib, err := sqliteffi.LoadDefault()
-    if err != nil {
-        log.Fatal(err)
-    }
-    defer lib.Close()
-
-    version, err := lib.Version()
-    if err != nil {
-        log.Fatal(err)
-    }
-    versionNumber, err := lib.VersionNumber()
-    if err != nil {
-        log.Fatal(err)
-    }
-
-    fmt.Printf("SQLite %s (numeric version %d)\n", version, versionNumber)
+tx, err := db.Begin()
+if err != nil {
+    log.Fatal(err)
+}
+if _, err := tx.Exec("INSERT INTO users(name) VALUES (?)", "Grace"); err != nil {
+    _ = tx.Rollback()
+    log.Fatal(err)
+}
+if err := tx.Commit(); err != nil {
+    log.Fatal(err)
 }
 ```
 
-`VersionNumber` uses SQLite's documented numeric encoding (`major*1000000 + minor*1000 + patch`), allowing numeric comparisons without parsing the version string.
+Transactions are connection-scoped. Do not use the same `DB` from unrelated goroutines while a manual transaction is active. The `database/sql` integration pins a transaction to its connection.
 
-For a deterministic deployment, call `sqliteffi.Load` with a trusted absolute path.
+## database/sql
 
-## What is not implemented yet?
+```go
+sql.Register("sqliteffi", sqliteffi.Driver{})
+db, err := sql.Open("sqliteffi", "app.db")
+if err != nil {
+    log.Fatal(err)
+}
+defer db.Close()
+```
 
-This milestone only loads the library and calls SQLite's version diagnostic functions. It does not open databases, run SQL, bind parameters, or support `database/sql`. Those features need to be implemented and tested before this library is suitable for application data.
+The driver is experimental. Context cancellation is checked before synchronous native calls, but does not interrupt a query that is already executing.
+
+## Native library lifetime
+
+`sqliteffi.Open` loads the default SQLite library and owns that library for the lifetime of its database connection. Alternatively, use `Load` or `LoadDefault` and then call `Library.Open` when several connections should share one loaded library. Close all connections before closing the shared library.
+
+## Current limitations
+
+- The native SQLite shared library must be installed or distributed separately.
+- Platform and architecture support is limited to combinations actually verified by CI and your deployment tests.
+- Context cancellation does not interrupt an in-flight native operation.
+- Transaction ownership is not enforced across arbitrary concurrent use of the low-level `DB` API.
+- The `database/sql` driver remains experimental.
+
+See [Architecture](architecture.md), [Development Guide](development.md), and the [basic example](../examples/basic).

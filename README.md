@@ -105,7 +105,7 @@ if errors.Is(err, sqliteffi.CodeConstraint) {
 }
 ```
 
-Import the standard-library `errors` package for this pattern. The raw result code preserves the code returned by the failing API call; this does not yet enable or query SQLite's extended-error-code mode.
+Import the standard-library `errors` package for this pattern. Call `db.EnableExtendedResultCodes(true)` to enable SQLite extended result codes. The raw result code preserves the extended code, while `SQLiteError.Code` retains the primary code for `errors.Is` matching.
 
 ### `database/sql` driver
 
@@ -185,15 +185,15 @@ The native call layer uses [`github.com/ebitengine/purego`](https://github.com/e
 
 - [x] Initial scaffold, documentation, and CI
 - [x] CGO-free native library loading and version diagnostics
-- [x] Database open/close, parameterized execution, and typed row iteration
+- [x] Database open/close, configurable read-only opens, parameterized execution, and typed row iteration
 - [x] Reusable prepared statements
-- [x] Explicit transactions
+- [x] Explicit transactions and transaction-state inspection
 - [x] Experimental `database/sql` driver
 - [ ] Context cancellation, deadlines, and SQLite interruption
 - [ ] Concurrency/transaction ownership guarantees and race-tested semantics
 - [x] Test assertion helpers and goroutine-leak checks (`testify`, `goleak`)
 - [ ] Native-memory leak verification with an instrumented SQLite build
-- [ ] Extended SQLite errors and value-binding edge cases
+- [x] Extended SQLite errors and value-binding edge cases (continued edge-case coverage remains planned)
 - [ ] Backup/restore and operational configuration APIs
 - [ ] Fuzzing and expanded failure-path tests
 - [ ] Refreshed matched-version comparative performance baseline

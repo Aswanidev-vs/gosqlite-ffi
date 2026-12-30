@@ -25,7 +25,7 @@ func (db *DB) Query(sql string, args ...any) (*Rows,error) {
 	db.mu.Lock()
 	defer db.mu.Unlock()
 	if err:=db.checkOpen(); err!=nil { return nil,err }
-	stmt,err:=db.prepare(sql,args); if err!=nil { return nil,err }
+	stmt,err:=db.prepare(sql,append([]any{}, args...)); if err!=nil { return nil,err }
 	rows:=&Rows{db:db,stmt:stmt}
 	count:=db.lib.api.columnCount(stmt)
 	rows.columns=make([]string,int(count))
@@ -39,9 +39,10 @@ func (r *Rows) Columns() []string { return append([]string(nil),r.columns...) }
 
 // Next advances to the next row. It returns false at completion or on error.
 func (r *Rows) Next() bool {
-	if r==nil || r.closed || r.done { return false }
+	if r==nil || r.db==nil { return false }
 	r.db.mu.Lock()
 	defer r.db.mu.Unlock()
+	if r.closed || r.done { return false }
 	if err:=r.db.checkOpen(); err!=nil { r.err=err; r.done=true; return false }
 	rc:=r.db.lib.api.step(r.stmt)
 	switch rc {
@@ -51,40 +52,55 @@ func (r *Rows) Next() bool {
 	}
 }
 
+// columnValueLocked copies one SQLite column into a Go value. The caller
+// must hold db.mu because SQLite column pointers remain valid only until the
+// statement is stepped, reset, or finalized.
+func (r *Rows) columnValueLocked(index int) any {
+ a := r.db.lib.api
+ col := int32(index)
+ switch a.columnType(r.stmt, col) {
+ case sqliteInteger:
+  return a.columnInt64(r.stmt, col)
+ case sqliteFloat:
+  return a.columnDouble(r.stmt, col)
+ case sqliteText:
+  n := a.columnBytes(r.stmt, col)
+  p := a.columnText(r.stmt, col)
+  if p == 0 || n == 0 { return "" }
+  return string(unsafe.Slice((*byte)(unsafe.Pointer(p)), int(n)))
+ case sqliteBlob:
+  n := a.columnBytes(r.stmt, col)
+  p := a.columnBlob(r.stmt, col)
+  if n <= 0 || p == 0 { return []byte{} }
+  return append([]byte(nil), unsafe.Slice((*byte)(unsafe.Pointer(p)), int(n))...)
+ case sqliteNull:
+  return nil
+ default:
+  return nil
+ }
+}
+
 // Values returns a copy of the current row. Integers are int64, floats float64,
 // text strings, blobs []byte, and SQL NULL values nil.
-func (r *Rows) Values() ([]any,error) {
-	if r==nil || r.closed { return nil,ErrDBClosed }
-	r.db.mu.Lock()
-	defer r.db.mu.Unlock()
-	if err:=r.db.checkOpen(); err!=nil { return nil,err }
-	if !r.current { return nil,errors.New("sqliteffi: Next must return true before Values") }
-	a:=r.db.lib.api
-	out:=make([]any,len(r.columns))
-	for i:=range out {
-		col:=int32(i)
-		switch a.columnType(r.stmt,col) {
-		case sqliteInteger: out[i]=a.columnInt64(r.stmt,col)
-		case sqliteFloat: out[i]=a.columnDouble(r.stmt,col)
-		case sqliteText:
-			n:=a.columnBytes(r.stmt,col); p:=a.columnText(r.stmt,col)
-			if p==0 || n==0 { out[i]="" } else { out[i]=string(unsafe.Slice((*byte)(unsafe.Pointer(p)),int(n))) }
-		case sqliteBlob:
-			n:=a.columnBytes(r.stmt,col); p:=a.columnBlob(r.stmt,col)
-			if n<=0 || p==0 { out[i]=[]byte{} } else { out[i]=append([]byte(nil),unsafe.Slice((*byte)(unsafe.Pointer(p)),int(n))...) }
-		case sqliteNull: out[i]=nil
-		default: out[i]=nil
-		}
-	}
-	return out,nil
+func (r *Rows) Values() ([]any, error) {
+ if r == nil || r.db == nil { return nil, ErrDBClosed }
+ r.db.mu.Lock()
+ defer r.db.mu.Unlock()
+ if r.closed { return nil, ErrDBClosed }
+ if err := r.db.checkOpen(); err != nil { return nil, err }
+ if !r.current { return nil, errors.New("sqliteffi: Next must return true before Values") }
+ out := make([]any, len(r.columns))
+ for i := range out { out[i] = r.columnValueLocked(i) }
+ return out, nil
 }
 
 // driverValues copies the current row directly into database/sql driver values.
 // It avoids the intermediate []any allocated by Values and a second BLOB copy.
 func (r *Rows) driverValues(dest []driver.Value) error {
-	if r==nil || r.closed { return ErrDBClosed }
+	if r==nil || r.db==nil { return ErrDBClosed }
 	r.db.mu.Lock()
 	defer r.db.mu.Unlock()
+	if r.closed { return ErrDBClosed }
 	if err:=r.db.checkOpen(); err!=nil { return err }
 	if !r.current { return errors.New("sqliteffi: Next must return true before driver row values") }
 	if len(dest)!=len(r.columns) {
@@ -125,38 +141,100 @@ func validateScanDestinations(dest []any) error {
 	return nil
 }
 
-// Scan copies the current row into pointers to supported Go values.
+// Scan copies the current row into pointers to supported Go values. It
+// writes primitive destinations directly from SQLite to avoid an intermediate
+// []any allocation for every row.
 func (r *Rows) Scan(dest ...any) error {
-	if err := validateScanDestinations(dest); err != nil { return err }
-	values,err:=r.Values(); if err!=nil { return err }
-	if len(dest)!=len(values) { return fmt.Errorf("sqliteffi: Scan has %d destinations for %d columns",len(dest),len(values)) }
-	for i,v:=range values {
-		switch d:=dest[i].(type) {
-		case *any: *d=v
-		case *int64:
-			n,ok:=v.(int64); if !ok { return fmt.Errorf("sqliteffi: column %d has type %T, want int64",i,v) }; *d=n
-		case *int:
-			n,ok:=v.(int64); if !ok { return fmt.Errorf("sqliteffi: column %d has type %T, want int",i,v) }; *d=int(n)
-		case *float64:
-			switch n:=v.(type) { case float64:*d=n; case int64:*d=float64(n); default:return fmt.Errorf("sqliteffi: column %d has type %T, want number",i,v) }
-		case *string:
-			s,ok:=v.(string); if !ok { return fmt.Errorf("sqliteffi: column %d has type %T, want string",i,v) }; *d=s
-		case *[]byte:
-			if v==nil { *d=nil } else { b,ok:=v.([]byte); if !ok { return fmt.Errorf("sqliteffi: column %d has type %T, want []byte",i,v) }; *d=append((*d)[:0],b...) }
-		case *bool:
-			n,ok:=v.(int64); if !ok { return fmt.Errorf("sqliteffi: column %d has type %T, want integer bool",i,v) }; *d=n!=0
-		default:return fmt.Errorf("sqliteffi: unsupported Scan destination %T",dest[i])
-		}
-	}
-	return nil
+ if err := validateScanDestinations(dest); err != nil { return err }
+ if r == nil || r.db == nil { return ErrDBClosed }
+ r.db.mu.Lock()
+ defer r.db.mu.Unlock()
+ if r.closed { return ErrDBClosed }
+ if err := r.db.checkOpen(); err != nil { return err }
+ if !r.current { return errors.New("sqliteffi: Next must return true before Scan") }
+ if len(dest) != len(r.columns) {
+  return fmt.Errorf("sqliteffi: Scan has %d destinations for %d columns", len(dest), len(r.columns))
+ }
+
+ a := r.db.lib.api
+ for i, destination := range dest {
+  col := int32(i)
+  columnType := a.columnType(r.stmt, col)
+  switch d := destination.(type) {
+  case *any:
+   *d = r.columnValueLocked(i)
+  case *int64:
+   if columnType != sqliteInteger { return fmt.Errorf("sqliteffi: column %d has SQLite type %d, want integer", i, columnType) }
+   *d = a.columnInt64(r.stmt, col)
+  case *int:
+   if columnType != sqliteInteger { return fmt.Errorf("sqliteffi: column %d has SQLite type %d, want integer", i, columnType) }
+   n := a.columnInt64(r.stmt, col)
+   if int64(int(n)) != n { return fmt.Errorf("sqliteffi: column %d overflows int", i) }
+   *d = int(n)
+  case *int32:
+   if columnType != sqliteInteger { return fmt.Errorf("sqliteffi: column %d has SQLite type %d, want integer", i, columnType) }
+   n := a.columnInt64(r.stmt, col)
+   if n < -2147483648 || n > 2147483647 { return fmt.Errorf("sqliteffi: column %d overflows int32", i) }
+   *d = int32(n)
+  case *int16:
+   if columnType != sqliteInteger { return fmt.Errorf("sqliteffi: column %d has SQLite type %d, want integer", i, columnType) }
+   n := a.columnInt64(r.stmt, col)
+   if n < -32768 || n > 32767 { return fmt.Errorf("sqliteffi: column %d overflows int16", i) }
+   *d = int16(n)
+  case *int8:
+   if columnType != sqliteInteger { return fmt.Errorf("sqliteffi: column %d has SQLite type %d, want integer", i, columnType) }
+   n := a.columnInt64(r.stmt, col)
+   if n < -128 || n > 127 { return fmt.Errorf("sqliteffi: column %d overflows int8", i) }
+   *d = int8(n)
+  case *float64:
+   switch columnType {
+   case sqliteInteger: *d = float64(a.columnInt64(r.stmt, col))
+   case sqliteFloat: *d = a.columnDouble(r.stmt, col)
+   default: return fmt.Errorf("sqliteffi: column %d has SQLite type %d, want number", i, columnType)
+   }
+  case *float32:
+   switch columnType {
+   case sqliteInteger: *d = float32(a.columnInt64(r.stmt, col))
+   case sqliteFloat: *d = float32(a.columnDouble(r.stmt, col))
+   default: return fmt.Errorf("sqliteffi: column %d has SQLite type %d, want number", i, columnType)
+   }
+  case *string:
+   if columnType != sqliteText { return fmt.Errorf("sqliteffi: column %d has SQLite type %d, want text", i, columnType) }
+   n := a.columnBytes(r.stmt, col)
+   p := a.columnText(r.stmt, col)
+   if p == 0 || n == 0 { *d = "" } else { *d = string(unsafe.Slice((*byte)(unsafe.Pointer(p)), int(n))) }
+  case *[]byte:
+   switch columnType {
+   case sqliteNull: *d = nil
+   case sqliteBlob:
+    n := a.columnBytes(r.stmt, col)
+    p := a.columnBlob(r.stmt, col)
+    if n <= 0 || p == 0 { *d = []byte{} } else { *d = append((*d)[:0], unsafe.Slice((*byte)(unsafe.Pointer(p)), int(n))...) }
+   default: return fmt.Errorf("sqliteffi: column %d has SQLite type %d, want blob or NULL", i, columnType)
+   }
+  case *bool:
+   if columnType != sqliteInteger { return fmt.Errorf("sqliteffi: column %d has SQLite type %d, want integer bool", i, columnType) }
+   *d = a.columnInt64(r.stmt, col) != 0
+  case interface{ Scan(any) error }:
+   if err := d.Scan(r.columnValueLocked(i)); err != nil { return fmt.Errorf("sqliteffi: Scan destination %d: %w", i, err) }
+  default:
+   return fmt.Errorf("sqliteffi: unsupported Scan destination %T", destination)
+  }
+ }
+ return nil
 }
 
 // Err reports a query iteration error.
-func (r *Rows) Err() error { if r==nil { return nil }; return r.err }
+func (r *Rows) Err() error {
+ if r == nil || r.db == nil { return nil }
+ r.db.mu.Lock()
+ defer r.db.mu.Unlock()
+ return r.err
+}
 
 // Close finalizes the statement and releases the database connection.
 func (r *Rows) Close() error {
-	if r==nil || r.closed { return nil }
+	if r==nil || r.db==nil { return nil }
 	r.db.mu.Lock()
 	defer r.db.mu.Unlock()
 	if r.closed { return nil }

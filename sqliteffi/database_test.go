@@ -2,6 +2,7 @@ package sqliteffi
 
 import (
  "path/filepath"
+ "sync"
  "testing"
 )
 
@@ -30,4 +31,94 @@ func TestDatabaseRejectsCloseWithActiveRows(t *testing.T) {
  if err:=db.Close(); err!=ErrRowsOpen { t.Fatalf("Close error = %v, want ErrRowsOpen",err) }
  if err:=rows.Close(); err!=nil { t.Fatal(err) }
  if err:=db.Close(); err!=nil { t.Fatal(err) }
+}
+
+func TestDatabaseRejectsCloseWithPreparedStatements(t *testing.T) {
+ db, err := Open(":memory:")
+ if err != nil { t.Skipf("native SQLite library unavailable: %v", err) }
+ stmt, err := db.Prepare("SELECT 1")
+ if err != nil { t.Fatal(err) }
+ if err := db.Close(); err != ErrStatementsOpen { t.Fatalf("Close error = %v, want ErrStatementsOpen", err) }
+ if err := stmt.Close(); err != nil { t.Fatal(err) }
+ if err := db.Close(); err != nil { t.Fatal(err) }
+}
+
+func TestDatabaseRejectsNULInPathAndSQL(t *testing.T) {
+ lib, err := LoadDefault()
+ if err != nil { t.Skipf("native SQLite library unavailable: %v", err) }
+ defer lib.Close()
+ if _, err := lib.Open(string([]byte{'b', 'a', 'd', 0, 'p', 'a', 't', 'h'})); err == nil { t.Fatal("Open accepted NUL in path") }
+ db, err := lib.Open(":memory:")
+ if err != nil { t.Fatal(err) }
+ defer db.Close()
+ if _, err := db.Exec(string([]byte{'S', 'E', 'L', 'E', 'C', 'T', ' ', '1', 0, ';'})); err == nil { t.Fatal("Exec accepted NUL in SQL") }
+}
+
+func TestDatabaseValidatesParameterCount(t *testing.T) {
+ db, err := Open(":memory:")
+ if err != nil { t.Skipf("native SQLite library unavailable: %v", err) }
+ defer db.Close()
+ for _, tc := range []struct { name string; args []any }{
+  {name: "missing", args: nil},
+  {name: "extra", args: []any{1, 2}},
+ } {
+  t.Run(tc.name, func(t *testing.T) {
+   if _, err := db.Exec("SELECT ?", tc.args...); err == nil { t.Fatal("expected parameter count error") }
+  })
+ }
+ if _, err := db.Exec("SELECT ?, ?", 1, 2); err != nil { t.Fatalf("valid parameters rejected: %v", err) }
+}
+
+func TestRowsConcurrentNextAndClose(t *testing.T) {
+ db, err := Open(":memory:")
+ if err != nil { t.Skipf("native SQLite library unavailable: %v", err) }
+ defer db.Close()
+ rows, err := db.Query("WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<100) SELECT x FROM n")
+ if err != nil { t.Fatal(err) }
+ var wg sync.WaitGroup
+ wg.Add(2)
+ go func() { defer wg.Done(); for rows.Next() {} }()
+ go func() { defer wg.Done(); _ = rows.Close() }()
+ wg.Wait()
+}
+
+func TestOpenOptionsValidation(t *testing.T) {
+ invalid := []OpenOptions{
+  {ReadOnly: true, ReadWrite: true},
+  {ReadOnly: true, Create: true},
+  {SharedCache: true, PrivateCache: true},
+ }
+ for i, options := range invalid {
+  if _, err := options.flags(); err == nil { t.Errorf("case %d: expected invalid options error", i) }
+ }
+ flags, err := (OpenOptions{}).flags()
+ if err != nil { t.Fatal(err) }
+ if flags&sqliteOpenReadWrite == 0 || flags&sqliteOpenCreate == 0 { t.Fatalf("default flags = %#x, want read-write/create", flags) }
+}
+
+func TestOpenReadOnlyOption(t *testing.T) {
+ path := filepath.Join(t.TempDir(), "readonly.db")
+ db, err := Open(path)
+ if err != nil { t.Skipf("native SQLite library unavailable: %v", err) }
+ if _, err := db.Exec("CREATE TABLE item (value INTEGER)"); err != nil { t.Fatal(err) }
+ if err := db.Close(); err != nil { t.Fatal(err) }
+
+ readonly, err := OpenWithOptions(path, OpenOptions{ReadOnly: true})
+ if err != nil { t.Fatal(err) }
+ defer readonly.Close()
+ if _, err := readonly.Query("SELECT name FROM sqlite_master"); err != nil { t.Fatalf("read-only query failed: %v", err) }
+ if _, err := readonly.Exec("INSERT INTO item(value) VALUES (1)"); err == nil { t.Fatal("read-only connection accepted a write") }
+}
+
+func TestExecReadOnlyStatementReportsNoChanges(t *testing.T) {
+ db, err := Open(":memory:")
+ if err != nil { t.Skipf("native SQLite library unavailable: %v", err) }
+ defer db.Close()
+ if _, err := db.Exec("CREATE TABLE item (value INTEGER)"); err != nil { t.Fatal(err) }
+ if _, err := db.Exec("INSERT INTO item(value) VALUES (?)", 1); err != nil { t.Fatal(err) }
+ result, err := db.Exec("SELECT value FROM item")
+ if err != nil { t.Fatal(err) }
+ if result.RowsAffected != 0 || result.LastInsertID != 0 {
+  t.Fatalf("read-only Exec result = %+v, want zero values", result)
+ }
 }

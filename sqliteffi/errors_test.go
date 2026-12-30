@@ -44,3 +44,18 @@ func TestSQLiteErrorMatchesPrimaryCodeForExtendedResult(t *testing.T) {
 		t.Fatal("extended constraint error did not match primary CodeConstraint")
 	}
 }
+
+func TestExtendedConstraintError(t *testing.T) {
+ db, err := Open(":memory:")
+ if err != nil { t.Skipf("native SQLite library unavailable: %v", err) }
+ defer db.Close()
+ if err := db.EnableExtendedResultCodes(true); err != nil { t.Fatal(err) }
+ if _, err := db.Exec("CREATE TABLE unique_item (value TEXT UNIQUE)"); err != nil { t.Fatal(err) }
+ if _, err := db.Exec("INSERT INTO unique_item(value) VALUES (?)", "same"); err != nil { t.Fatal(err) }
+ _, err = db.Exec("INSERT INTO unique_item(value) VALUES (?)", "same")
+ if err == nil { t.Fatal("expected unique constraint error") }
+ var sqliteErr *SQLiteError
+ if !errors.As(err, &sqliteErr) { t.Fatalf("error type = %T, want *SQLiteError", err) }
+ if !errors.Is(err, CodeConstraint) { t.Fatalf("error %v does not match CodeConstraint", err) }
+ if sqliteErr.ResultCode <= int(CodeConstraint) { t.Fatalf("result code = %d, want extended code", sqliteErr.ResultCode) }
+}
