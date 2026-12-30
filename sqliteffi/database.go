@@ -36,6 +36,7 @@ type databaseAPI struct {
  prepareV2 func(unsafe.Pointer, *byte, int32, *unsafe.Pointer, *uintptr) int32
  bindParameterCount func(unsafe.Pointer) int32
  extendedResultCodes func(unsafe.Pointer, int32) int32
+ getAutocommit func(unsafe.Pointer) int32
  step func(unsafe.Pointer) int32
  finalize func(unsafe.Pointer) int32
  bindNull func(unsafe.Pointer, int32) int32
@@ -136,6 +137,15 @@ func (l *Library) dbError(handle unsafe.Pointer, rc int32) string {
  msg := "unknown SQLite error"
  if l.api.errmsg != nil { if p:=l.api.errmsg(handle); p!=0 { msg=cString(p) } }
  return fmt.Sprintf("sqliteffi: SQLite error %d: %s",rc,msg)
+}
+
+// InTransaction reports whether SQLite currently has an active transaction
+// on this connection. It is useful when coordinating explicit transaction work.
+func (db *DB) InTransaction() (bool, error) {
+ db.mu.Lock()
+ defer db.mu.Unlock()
+ if err := db.checkOpen(); err != nil { return false, err }
+ return db.lib.api.getAutocommit(db.handle) == 0, nil
 }
 
 // EnableExtendedResultCodes enables or disables SQLite extended result codes
